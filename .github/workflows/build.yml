@@ -32,20 +32,42 @@ jobs:
         with:
           gradle-version: '9.8.0'
 
+      # Works with files at the top level, in a folder, or still zipped.
+      - name: Find project
+        shell: bash
+        run: |
+          echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          if [ -z "$(find . -name build.gradle -print -quit)" ]; then
+            for z in ./*.zip; do
+              if [ -f "$z" ]; then unzip -q -o "$z"; fi
+            done
+          fi
+          file=$(find . -name build.gradle -print -quit)
+          if [ -z "$file" ]; then
+            echo "::error::build.gradle is not in this repository. Upload the project zip."
+            find . -not -path './.git*'
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$file")" >> "$GITHUB_ENV"
+
       # Minecraft 26.x is unobfuscated, so Loom has no "modImplementation".
       - name: Fix build.gradle
+        working-directory: ${{ env.PROJECT_DIR }}
         run: sed -i -E 's/^([[:space:]]*)modImplementation /\1implementation /' build.gradle
 
       - name: Build mod JAR
+        working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: gradle build -PmcVersion=${{ matrix.mc }} --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Prepare dedicated server EULA
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           mkdir -p "run/${{ matrix.mc }}"
           printf 'eula=true\n' > "run/${{ matrix.mc }}/eula.txt"
 
       - name: Boot server and run self-test
+        working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         env:
           ZEYN_SMOKETEST: '1'
@@ -56,6 +78,7 @@ jobs:
 
       # Puts the real error on the Summary page.
       - name: Show errors
+        working-directory: ${{ env.PROJECT_DIR }}
         if: failure()
         run: |
           {
@@ -71,7 +94,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: Zeyn-Souls-${{ matrix.mc }}
-          path: build/${{ matrix.mc }}/libs/Zeyn-Souls-${{ matrix.mc }}.jar
+          path: ${{ env.PROJECT_DIR }}/build/${{ matrix.mc }}/libs/Zeyn-Souls-${{ matrix.mc }}.jar
           if-no-files-found: error
           retention-days: 30
 
@@ -81,8 +104,8 @@ jobs:
         with:
           name: Zeyn-Souls-${{ matrix.mc }}-logs
           path: |
-            build.log
-            server.log
-            run/${{ matrix.mc }}/logs/latest.log
+            ${{ env.PROJECT_DIR }}/build.log
+            ${{ env.PROJECT_DIR }}/server.log
+            ${{ env.PROJECT_DIR }}/run/${{ matrix.mc }}/logs/latest.log
           if-no-files-found: ignore
           retention-days: 7
