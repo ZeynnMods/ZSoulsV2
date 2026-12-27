@@ -1,0 +1,88 @@
+name: Build and test all versions
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Minecraft ${{ matrix.mc }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mc: ['26.2', '26.3', '26.4', '26.4.1']
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.8.0'
+
+      # Minecraft 26.x is unobfuscated, so Loom has no "modImplementation".
+      - name: Fix build.gradle
+        run: sed -i -E 's/^([[:space:]]*)modImplementation /\1implementation /' build.gradle
+
+      - name: Build mod JAR
+        shell: bash
+        run: gradle build -PmcVersion=${{ matrix.mc }} --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Prepare dedicated server EULA
+        run: |
+          mkdir -p "run/${{ matrix.mc }}"
+          printf 'eula=true\n' > "run/${{ matrix.mc }}/eula.txt"
+
+      - name: Boot server and run self-test
+        shell: bash
+        env:
+          ZEYN_SMOKETEST: '1'
+        run: |
+          timeout --signal=TERM --kill-after=30s 900s \
+            gradle runServer -PmcVersion=${{ matrix.mc }} --no-daemon --stacktrace 2>&1 | tee server.log
+          grep -F 'ZEYN SELFTEST PASSED' "run/${{ matrix.mc }}/logs/latest.log"
+
+      # Puts the real error on the Summary page.
+      - name: Show errors
+        if: failure()
+        run: |
+          {
+            echo "### Errors for ${{ matrix.mc }}"
+            echo '```'
+            cat build.log server.log 2>/dev/null \
+              | grep -E -A6 'error:|What went wrong|SELFTEST FAILED|Mixin apply' \
+              | head -n 80
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: Zeyn-Souls-${{ matrix.mc }}
+          path: build/${{ matrix.mc }}/libs/Zeyn-Souls-${{ matrix.mc }}.jar
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Zeyn-Souls-${{ matrix.mc }}-logs
+          path: |
+            build.log
+            server.log
+            run/${{ matrix.mc }}/logs/latest.log
+          if-no-files-found: ignore
+          retention-days: 7
