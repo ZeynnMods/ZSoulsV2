@@ -55,6 +55,35 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: sed -i -E 's/^([[:space:]]*)modImplementation /\1implementation /' build.gradle
 
+      # 26.3+ changed item dropping and UI sounds.
+      - name: Fix Java for 26.3+
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python3 - <<'EOF'
+          import re, pathlib
+          def patch(name, pattern, new):
+              p = pathlib.Path('src/main/java/dev/zeyn/souls') / name
+              text, n = re.subn(pattern, lambda m: new, p.read_text())
+              p.write_text(text)
+              print(name, 'patched' if n else 'no change')
+
+          patch('ShopService.java',
+                r'player\.drop\(stack, false\);',
+                'player.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity('
+                'player.level(), player.getX(), player.getY(), player.getZ(), stack.copy()));')
+
+          patch('client/ZeynSoulsClient.java',
+                r'context\.client\(\)\.getSoundManager\(\)\.play\(\s*SimpleSoundInstance\.forUI\([^;]*;',
+                'if (context.client().player != null) context.client().player.playSound('
+                'net.minecraft.sounds.SoundEvent.createVariableRangeEvent('
+                'net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "entity.experience_orb.pickup")),'
+                ' 0.35F, 1.5F);')
+
+          patch('client/ZeynSoulsClient.java',
+                r'import net\.minecraft\.(client\.resources\.sounds\.SimpleSoundInstance|sounds\.SoundEvents);\n',
+                '')
+          EOF
+
       - name: Build mod JAR
         working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
